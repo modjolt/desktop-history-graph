@@ -1,0 +1,129 @@
+# Builds GitHub Desktop 4.0.1 from its source with the patch in this repository, for macOS (Apple silicon
+# and Intel) and Windows x64. Before packing, the mod's checks and GitHub Desktop's own tests for the same
+# screens run against that source, and the built app is started and checked; each download is then
+# started and checked again on a fresh machine, and only then is the release made.
+# Started by a tag, or by hand to build and try without a release.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DESKTOP_SHA: 53be01dadf55cbbdd494838c7b3e6492ab86d317 # release-4.0.1
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64, name: macos-arm64 }
+          - { os: macos-15-intel, arch: x64, name: macos-x64 }
+          - { os: windows-2025, arch: x64, name: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run: { shell: bash }
+    env:
+      npm_config_arch: ${{ matrix.arch }}
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Keep line endings as they are (Windows)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: mod, persist-credentials: false }
+      - name: Get GitHub Desktop's source, release-4.0.1, by commit
+        run: |
+          git init -q desktop
+          git -C desktop fetch -q --depth 1 https://github.com/desktop/desktop.git "$DESKTOP_SHA"
+          git -C desktop checkout -q FETCH_HEAD
+          test "$(git -C desktop rev-parse HEAD)" = "$DESKTOP_SHA"
+          git -C desktop submodule update -q --init --depth 1
+      - name: Apply the patch
+        run: git -C desktop apply --whitespace=nowarn "$PWD/mod/history-graph/patch.diff"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: '3.11' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: '24.22.2' }
+      - name: Install, as GitHub Desktop's own CI does
+        working-directory: desktop
+        run: for i in 1 2 3; do npm ci --no-audit --no-fund && break; [ $i = 3 ] && exit 1; sleep 30; done
+      - name: The mod's checks, and GitHub Desktop's own tests for the same screens
+        working-directory: desktop
+        run: |
+          mkdir -p .modjolt && cp -R ../mod/history-graph/checks .modjolt/checks
+          export MODJOLT_APP_DIR="$PWD"
+          node script/test.mjs .modjolt/checks/graph-layout-test.tsx
+          node script/test.mjs .modjolt/checks/graph-setting-test.tsx
+          node script/test.mjs app/test/unit/ui/appearance-test.tsx app/test/unit/ui/assisted-commit-history-test.tsx app/test/unit/ui/assisted-commit-details-test.tsx app/test/unit/ui/notification-settings-test.tsx
+          rm -rf .modjolt
+      - name: Release-only changes (name, icon, no usage stats)
+        working-directory: desktop
+        run: bash ../mod/build/release-only.sh "$PWD/../mod/build/icons"
+      - name: Build the app
+        working-directory: desktop
+        env:
+          NODE_ENV: production
+          RELEASE_CHANNEL: development # never checks for updates, so GitHub's own release cannot replace it
+        run: npm run build:prod
+      - name: Pack
+        run: |
+          mkdir dist
+          case "${{ runner.os }}" in
+            macOS)
+              app=$(find desktop/dist -maxdepth 2 -name '*.app' -type d | head -1)
+              codesign --verify --deep "$app"
+              ditto -c -k --keepParent "$app" "dist/desktop-history-graph-${{ matrix.name }}.zip" ;;
+            Windows)
+              dir=$(find desktop/dist -maxdepth 1 -type d -name '*-win32-*' | head -1)
+              test -f "$dir/DesktopHistoryGraph.exe"
+              (cd "$(dirname "$dir")" && 7z a -tzip -bd "$GITHUB_WORKSPACE/dist/desktop-history-graph-${{ matrix.name }}.zip" "./$(basename "$dir")" > /dev/null) ;;
+          esac
+          ls -l dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.ref_type == 'tag'
+        with: { subject-path: 'dist/*' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'dist-${{ matrix.name }}', path: dist }
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: macos-arm64 }
+          - { os: macos-15-intel, name: macos-x64 }
+          - { os: windows-2025, name: windows-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: '24.22.2' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: 'dist-${{ matrix.name }}', path: dist }
+      - run: bash build/try.sh dist
+  release:
+    if: github.ref_type == 'tag'
+    needs: try
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: dist-*, path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum * | tee SHA256SUMS.txt
+      - run: gh release create "$TAG" dist/* --verify-tag --title "GitHub Desktop 4.0.1 with a commit graph in History" --notes-file build/release-notes.md
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
