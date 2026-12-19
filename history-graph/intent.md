@@ -1,0 +1,1 @@
+A commit graph next to the History list in GitHub Desktop: lanes for branches, merges and branch points, drawn from the commits' parents, with a setting in Appearance to turn it off (desktop/desktop#9452)

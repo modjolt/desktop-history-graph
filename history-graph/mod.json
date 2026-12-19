@@ -1,0 +1,130 @@
+{
+  "apexMod": 2,
+  "minEngine": "0.1.0",
+  "madeWith": "0.4.0-rc.6",
+  "id": "history-graph",
+  "title": "A commit graph next to the History list in GitHub Desktop: lanes for…",
+  "app": "desktop/desktop",
+  "upstream": "https://github.com/desktop/desktop",
+  "base": {
+    "ref": "release-4.0.1",
+    "sha": "53be01dadf55cbbdd494838c7b3e6492ab86d317"
+  },
+  "requires": [],
+  "checks": [
+    {
+      "name": "graph",
+      "run": "node script/test.mjs \"$MODJOLT_CHECKS/graph-layout-test.tsx\"",
+      "timeout": 300
+    },
+    {
+      "name": "setting",
+      "run": "node script/test.mjs \"$MODJOLT_CHECKS/graph-setting-test.tsx\"",
+      "timeout": 300
+    },
+    {
+      "name": "history-unchanged",
+      "run": "node script/test.mjs app/test/unit/ui/appearance-test.tsx app/test/unit/ui/assisted-commit-history-test.tsx app/test/unit/ui/assisted-commit-details-test.tsx app/test/unit/ui/notification-settings-test.tsx",
+      "timeout": 300
+    }
+  ],
+  "files": [
+    "app/src/lib/app-state.ts",
+    "app/src/lib/commit-graph.ts",
+    "app/src/lib/stores/app-store.ts",
+    "app/src/ui/app.tsx",
+    "app/src/ui/dispatcher/dispatcher.ts",
+    "app/src/ui/history/commit-graph.tsx",
+    "app/src/ui/history/commit-list-item.tsx",
+    "app/src/ui/history/commit-list.tsx",
+    "app/src/ui/history/compare.tsx",
+    "app/src/ui/preferences/appearance.tsx",
+    "app/src/ui/preferences/preferences.tsx",
+    "app/src/ui/repository.tsx",
+    "app/styles/ui/history/_commit-list.scss",
+    "app/test/unit/ui/appearance-test.tsx",
+    "app/test/unit/ui/assisted-commit-details-test.tsx",
+    "app/test/unit/ui/assisted-commit-history-test.tsx"
+  ],
+  "checkChanges": [
+    {
+      "at": "2026-12-19T08:12:52.321Z",
+      "reason": "history-graph.mjs, the whole-app check that runs outside the sandbox and in the release builds, can now start a packaged app (DESKTOP_APP_EXE), and its header says where it runs; ModJolt's own checks (the two .tsx tests and the guard) are unchanged",
+      "files": [
+        "checks/history-graph.mjs changed"
+      ]
+    }
+  ],
+  "guards": [
+    "history-unchanged"
+  ],
+  "evidence": {
+    "state": "verified",
+    "proven": [
+      "graph",
+      "setting"
+    ],
+    "guards": [
+      "history-unchanged"
+    ],
+    "on": {
+      "version": "release-4.0.1",
+      "commit": "53be01dadf55cbbdd494838c7b3e6492ab86d317",
+      "os": "darwin-arm64",
+      "osVersion": "27.3",
+      "node": "24.22.3",
+      "date": "2026-12-19"
+    },
+    "record": {
+      "status": "verified",
+      "state": "verified",
+      "ref": "release-4.0.1",
+      "commit": "53be01dadf55cbbdd494838c7b3e6492ab86d317",
+      "content": "a85c91a1b100663212707f6f4f4e175c4f0ac35feec1fc74b7e06a605f73d891",
+      "refKind": "tag",
+      "env": {
+        "os": "darwin",
+        "arch": "arm64",
+        "where": "host",
+        "osVersion": "27.3"
+      },
+      "checks": [
+        {
+          "name": "graph",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "setting",
+          "role": "proof",
+          "result": "pass"
+        },
+        {
+          "name": "history-unchanged",
+          "role": "guard",
+          "result": "pass"
+        }
+      ],
+      "date": "2026-12-19",
+      "exact": true
+    }
+  },
+  "setup": {
+    "install": "npm install-scripts approve --all && (cd app && npm install-scripts approve --all) && npm ci --no-audit --no-fund; s=$?; git checkout -- package.json app/package.json; exit $s",
+    "test": "npm test",
+    "hints": [],
+    "run": "cd {copy} && npm start",
+    "build": "npm run compile:prod && NODE_ENV=production DESKTOP_SKIP_PACKAGE=1 TS_NODE_PROJECT=script/tsconfig.json npm exec --offline -- node -r ./.apex/tools/no-copilot.cjs -r ts-node/register script/build.ts"
+  },
+  "hash": "a85c91a1b100663212707f6f4f4e175c4f0ac35feec1fc74b7e06a605f73d891",
+  "listing": {
+    "description": "A commit graph next to the History list in GitHub Desktop: lanes for…, for desktop/desktop release-4.0.1. Community mod. Not reviewed by ModJolt. Runs on macOS. Linux not recorded.",
+    "topics": [
+      "vibe-modding",
+      "modjolt-mod",
+      "desktop-mod",
+      "desktop",
+      "typescript"
+    ]
+  }
+}

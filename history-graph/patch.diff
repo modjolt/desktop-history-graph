@@ -1,0 +1,734 @@
+diff --git a/app/src/lib/app-state.ts b/app/src/lib/app-state.ts
+index f32e09d788a93f6c49f54e97d2f35c89ca6c4cd5..03bacdbc0079c490eea0406a9d0b3f807dc59d8f 100644
+--- a/app/src/lib/app-state.ts
++++ b/app/src/lib/app-state.ts
+@@ -411,6 +411,9 @@ export interface IAppState {
+   /** Whether the user prefers absolute dates over relative time in lists */
+   readonly preferAbsoluteDates: boolean
+ 
++  /** Whether History draws a commit graph beside the commits */
++  readonly showCommitGraph: boolean
++
+   /**
+    * Cached repo rulesets. Used to prevent repeatedly querying the same
+    * rulesets to check their bypass status.
+diff --git a/app/src/lib/commit-graph.ts b/app/src/lib/commit-graph.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..56bba094fa8ef4bf70e303efff087dd5ef7365ef
+--- /dev/null
++++ b/app/src/lib/commit-graph.ts
+@@ -0,0 +1,172 @@
++/**
++ * Lays out a commit graph for a list of commits, the way `git log --graph`
++ * does: each commit sits in a lane, a lane carries on down to the commit's
++ * first parent, and a merge opens a lane for each other parent.
++ *
++ * Lanes keep their position until they end, so every line that leaves the
++ * bottom of one row enters the top of the next row at the same place.
++ */
++
++/** How a line in a row runs. */
++export enum CommitGraphLineKind {
++  /** From the top of the row, in lane `from`, to the commit's dot. */
++  In = 'in',
++  /** From the commit's dot to the bottom of the row, in lane `to`. */
++  Out = 'out',
++  /** Straight through the row, in lane `from` (`from` === `to`). */
++  Through = 'through',
++}
++
++export interface ICommitGraphLine {
++  readonly kind: CommitGraphLineKind
++  readonly from: number
++  readonly to: number
++  /** Index into the lane colours; it stays the same along a lane. */
++  readonly color: number
++}
++
++export interface ICommitGraphRow {
++  /** The lane the commit's dot is in. */
++  readonly lane: number
++  readonly color: number
++  readonly isMerge: boolean
++  readonly lines: ReadonlyArray<ICommitGraphLine>
++}
++
++export interface ICommitGraph {
++  /** One row for each commit, in the order of the list. */
++  readonly rows: ReadonlyMap<string, ICommitGraphRow>
++  /** The number of lanes the widest row uses. */
++  readonly laneCount: number
++}
++
++interface ILane {
++  /** The commit this lane leads to. */
++  readonly sha: string
++  readonly color: number
++}
++
++function firstFreeLane(lanes: ReadonlyArray<ILane | null>, from = 0) {
++  for (let i = from; i < lanes.length; i++) {
++    if (lanes[i] === null) {
++      return i
++    }
++  }
++  return lanes.length
++}
++
++/**
++ * @param shas    the commits, newest first, as the list shows them
++ * @param parents the parent SHAs of a commit, or undefined when it is not
++ *                loaded (its lane then simply ends)
++ */
++export function computeCommitGraph(
++  shas: ReadonlyArray<string>,
++  parents: (sha: string) => ReadonlyArray<string> | undefined
++): ICommitGraph {
++  const rows = new Map<string, ICommitGraphRow>()
++  let lanes: Array<ILane | null> = []
++  let nextColor = 0
++  let laneCount = 1
++
++  for (const sha of shas) {
++    const parentSHAs = parents(sha) ?? []
++    let lane = lanes.findIndex(l => l !== null && l.sha === sha)
++    let color: number
++
++    if (lane === -1) {
++      // nothing above leads here: a branch tip, or the first commit shown
++      lane = firstFreeLane(lanes)
++      color = nextColor++
++    } else {
++      color = (lanes[lane] as ILane).color
++    }
++
++    const lines = new Array<ICommitGraphLine>()
++    const next = lanes.slice()
++
++    lanes.forEach((l, i) => {
++      if (l === null) {
++        return
++      }
++      if (l.sha === sha) {
++        // every lane that was waiting for this commit ends at its dot
++        lines.push({
++          kind: CommitGraphLineKind.In,
++          from: i,
++          to: lane,
++          color: l.color,
++        })
++        next[i] = null
++      } else {
++        lines.push({
++          kind: CommitGraphLineKind.Through,
++          from: i,
++          to: i,
++          color: l.color,
++        })
++      }
++    })
++    while (next.length <= lane) {
++      next.push(null)
++    }
++
++    parentSHAs.forEach((parent, index) => {
++      const waiting = next.findIndex(l => l !== null && l.sha === parent)
++      if (waiting !== -1) {
++        // another lane already leads to this parent: join it
++        const target = next[waiting] as ILane
++        lines.push({
++          kind: CommitGraphLineKind.Out,
++          from: lane,
++          to: waiting,
++          color: index === 0 ? color : target.color,
++        })
++        return
++      }
++
++      if (index === 0 && next[lane] === null) {
++        next[lane] = { sha: parent, color }
++        lines.push({
++          kind: CommitGraphLineKind.Out,
++          from: lane,
++          to: lane,
++          color,
++        })
++        return
++      }
++
++      // a merged branch: a new lane, to the right of the commit where there is room
++      const target = firstFreeLane(next, lane + 1)
++      const branchColor = nextColor++
++      next[target] = { sha: parent, color: branchColor }
++      lines.push({
++        kind: CommitGraphLineKind.Out,
++        from: lane,
++        to: target,
++        color: branchColor,
++      })
++    })
++
++    while (next.length > 0 && next[next.length - 1] === null) {
++      next.pop()
++    }
++
++    laneCount = Math.max(laneCount, lanes.length, next.length, lane + 1)
++    rows.set(sha, { lane, color, isMerge: parentSHAs.length > 1, lines })
++    lanes = next
++  }
++
++  return { rows, laneCount }
++}
++
++const showCommitGraphKey = 'showCommitGraph'
++
++/** Whether History shows the commit graph. On unless the user turned it off. */
++export function getShowCommitGraph(): boolean {
++  return localStorage.getItem(showCommitGraphKey) !== '0'
++}
++
++export function setShowCommitGraph(value: boolean): void {
++  localStorage.setItem(showCommitGraphKey, value ? '1' : '0')
++}
+diff --git a/app/src/lib/stores/app-store.ts b/app/src/lib/stores/app-store.ts
+index 06c29d6d0c379e08d773fc765aea6f3d569b61c9..2af140c552c3e19c4e9c49e9a658fbbb6f5ddafb 100644
+--- a/app/src/lib/stores/app-store.ts
++++ b/app/src/lib/stores/app-store.ts
+@@ -67,6 +67,7 @@ import {
+   getPreferAbsoluteDates,
+   setPreferAbsoluteDates,
+ } from '../../models/formatting-preferences'
++import { getShowCommitGraph, setShowCommitGraph } from '../commit-graph'
+ import {
+   Commit,
+   ICommitContext,
+@@ -806,6 +807,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
+ 
+   private preferAbsoluteDates: boolean = false
+ 
++  private showCommitGraph: boolean = true
++
+   private cachedRepoRulesets = new Map<number, IAPIRepoRuleset>()
+ 
+   /**
+@@ -1504,6 +1507,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
+       showDiffCheckMarks: this.showDiffCheckMarks,
+       alwaysShowWorktreeList: this.alwaysShowWorktreeList,
+       preferAbsoluteDates: this.preferAbsoluteDates,
++      showCommitGraph: this.showCommitGraph,
+       updateState: updateStore.state,
+       commitMessageGenerationDisclaimerLastSeen:
+         this.commitMessageGenerationDisclaimerLastSeen,
+@@ -2906,6 +2910,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
+     )
+ 
+     this.preferAbsoluteDates = getPreferAbsoluteDates()
++    this.showCommitGraph = getShowCommitGraph()
+ 
+     this.commitMessageGenerationDisclaimerLastSeen =
+       getNumber(commitMessageGenerationDisclaimerLastSeenKey) ?? null
+@@ -13015,6 +13020,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
+     this.emitUpdate()
+   }
+ 
++  public _setShowCommitGraph(value: boolean) {
++    if (value !== this.showCommitGraph) {
++      this.showCommitGraph = value
++      setShowCommitGraph(value)
++      this.emitUpdate()
++    }
++  }
++
+   public _setPreferAbsoluteDates(value: boolean) {
+     if (value !== this.preferAbsoluteDates) {
+       this.preferAbsoluteDates = value
+diff --git a/app/src/ui/app.tsx b/app/src/ui/app.tsx
+index 27a5d6e906bfbe5354979fd6413a3601abc4beed..b5e1db33f36f6cff57f4e6dea16a04155e638b82 100644
+--- a/app/src/ui/app.tsx
++++ b/app/src/ui/app.tsx
+@@ -4082,6 +4082,7 @@ export class App extends React.Component<IAppProps, IAppState> {
+           hideWhitespaceInHistoryDiff={state.hideWhitespaceInHistoryDiff}
+           showDiffCheckMarks={state.showDiffCheckMarks}
+           preferAbsoluteDates={state.preferAbsoluteDates}
++          showCommitGraph={state.showCommitGraph}
+           showSideBySideDiff={state.showSideBySideDiff}
+           focusCommitMessage={state.focusCommitMessage}
+           askForConfirmationOnDiscardChanges={
+diff --git a/app/src/ui/dispatcher/dispatcher.ts b/app/src/ui/dispatcher/dispatcher.ts
+index 520e6277fca1d7b8ab1087e564e8824b3fc3d20e..40d8de2bbfded19a39f9dd8a89b037aa53f930ac 100644
+--- a/app/src/ui/dispatcher/dispatcher.ts
++++ b/app/src/ui/dispatcher/dispatcher.ts
+@@ -4451,6 +4451,11 @@ export class Dispatcher {
+     return this.appStore._setPreferAbsoluteDates(value)
+   }
+ 
++  /** Show or hide the commit graph in History */
++  public setShowCommitGraph(value: boolean) {
++    return this.appStore._setShowCommitGraph(value)
++  }
++
+   public testPruneBranches() {
+     return this.appStore._testPruneBranches()
+   }
+diff --git a/app/src/ui/history/commit-graph.tsx b/app/src/ui/history/commit-graph.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..47082ceff66adc8132a090f16d9b3bfd5f23097b
+--- /dev/null
++++ b/app/src/ui/history/commit-graph.tsx
+@@ -0,0 +1,102 @@
++import * as React from 'react'
++import {
++  CommitGraphLineKind,
++  ICommitGraphLine,
++  ICommitGraphRow,
++} from '../../lib/commit-graph'
++
++/** Width of one lane, in pixels. */
++export const CommitGraphLaneWidth = 12
++/** Lanes drawn at most; a wider graph is cut off at the right. */
++export const CommitGraphMaxLanes = 8
++const Padding = 6
++const DotRadius = 4
++const ColorCount = 8
++
++/** The width the graph takes in each row of a list with this many lanes. */
++export function commitGraphWidth(laneCount: number) {
++  return (
++    Math.min(Math.max(laneCount, 1), CommitGraphMaxLanes) *
++      CommitGraphLaneWidth +
++    Padding
++  )
++}
++
++interface ICommitGraphRowProps {
++  readonly row: ICommitGraphRow
++  readonly laneCount: number
++  /** The height of a list row, which the lines span from edge to edge. */
++  readonly height: number
++}
++
++const laneX = (lane: number) =>
++  Padding / 2 + lane * CommitGraphLaneWidth + CommitGraphLaneWidth / 2
++
++/** The commit graph beside one commit in the History list. */
++export class CommitGraphRow extends React.PureComponent<ICommitGraphRowProps> {
++  private renderLine(line: ICommitGraphLine, index: number) {
++    const { row, height } = this.props
++    const mid = height / 2
++    const dot = laneX(row.lane)
++
++    let x1: number, y1: number, x2: number, y2: number
++    switch (line.kind) {
++      case CommitGraphLineKind.In:
++        x1 = laneX(line.from)
++        y1 = 0
++        x2 = dot
++        y2 = mid
++        break
++      case CommitGraphLineKind.Out:
++        x1 = dot
++        y1 = mid
++        x2 = laneX(line.to)
++        y2 = height
++        break
++      default:
++        x1 = x2 = laneX(line.from)
++        y1 = 0
++        y2 = height
++    }
++
++    const d =
++      x1 === x2
++        ? `M ${x1} ${y1} L ${x2} ${y2}`
++        : `M ${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${
++            (y1 + y2) / 2
++          }, ${x2} ${y2}`
++
++    return (
++      <path
++        key={index}
++        d={d}
++        className={`commit-graph-line lane-color-${line.color % ColorCount}`}
++      />
++    )
++  }
++
++  public render() {
++    const { row, laneCount, height } = this.props
++    const width = commitGraphWidth(laneCount)
++
++    return (
++      <svg
++        className="commit-graph"
++        width={width}
++        height={height}
++        viewBox={`0 0 ${width} ${height}`}
++        aria-hidden={true}
++      >
++        {row.lines.map((line, i) => this.renderLine(line, i))}
++        <circle
++          className={`commit-graph-dot lane-color-${row.color % ColorCount}${
++            row.isMerge ? ' merge' : ''
++          }`}
++          cx={laneX(row.lane)}
++          cy={height / 2}
++          r={DotRadius}
++        />
++      </svg>
++    )
++  }
++}
+diff --git a/app/src/ui/history/commit-list-item.tsx b/app/src/ui/history/commit-list-item.tsx
+index e9dbcde1f2f341bb08689be01692ea24ae45c483..682b5b51d6d8df19984ac7cf8eb6158188a8004e 100644
+--- a/app/src/ui/history/commit-list-item.tsx
++++ b/app/src/ui/history/commit-list-item.tsx
+@@ -50,6 +50,13 @@ interface ICommitProps {
+   readonly unpushedIndicatorTitle?: string
+   readonly accounts: ReadonlyArray<Account>
+   readonly preferAbsoluteDates: boolean
++
++  /**
++   * The commit graph drawn at the start of the row, and the width it takes,
++   * when History shows the graph.
++   */
++  readonly graph?: JSX.Element
++  readonly graphWidth?: number
+ }
+ 
+ interface ICommitListItemState {
+@@ -147,11 +154,17 @@ export class CommitListItem extends React.PureComponent<
+         ]}
+       >
+         <div
+-          className="commit"
++          className={this.props.graph ? 'commit with-graph' : 'commit'}
++          style={
++            this.props.graph && this.props.graphWidth !== undefined
++              ? { paddingLeft: this.props.graphWidth }
++              : undefined
++          }
+           onMouseEnter={this.onMouseEnter}
+           onMouseLeave={this.onMouseLeave}
+           onMouseUp={this.onMouseUp}
+         >
++          {this.props.graph}
+           <div className="info">
+             <RichText
+               className={summaryClassNames}
+diff --git a/app/src/ui/history/commit-list.tsx b/app/src/ui/history/commit-list.tsx
+index db5164bbeab47973a4e5ab8ecf5211e29d0bc7d1..c897d2f004fabc8033b0e987843ec29c9c218cbd 100644
+--- a/app/src/ui/history/commit-list.tsx
++++ b/app/src/ui/history/commit-list.tsx
+@@ -29,6 +29,8 @@ import { formatDate } from '../../lib/format-date'
+ import { Avatar } from '../lib/avatar'
+ import { Octicon } from '../octicons'
+ import * as octicons from '../octicons/octicons.generated'
++import { computeCommitGraph } from '../../lib/commit-graph'
++import { CommitGraphRow, commitGraphWidth } from './commit-graph'
+ 
+ const RowHeight = 50
+ 
+@@ -185,6 +187,9 @@ interface ICommitListProps {
+ 
+   readonly preferAbsoluteDates: boolean
+ 
++  /** Whether to draw the commit graph beside the commits (History only). */
++  readonly showCommitGraph?: boolean
++
+   /** This will make the list semantics friendly to screen reader users in browse mode. */
+   readonly isInformationalView?: boolean
+ }
+@@ -208,6 +213,11 @@ export class CommitList extends React.Component<
+       new Map(commitSHAs.map((sha, index) => [sha, index]))
+   )
+ 
++  private commitGraph = memoizeOne(
++    (commitSHAs: ReadonlyArray<string>, commitLookup: Map<string, Commit>) =>
++      computeCommitGraph(commitSHAs, sha => commitLookup.get(sha)?.parentSHAs)
++  )
++
+   private containerRef = React.createRef<HTMLDivElement>()
+   private listRef = React.createRef<List>()
+ 
+@@ -269,6 +279,11 @@ export class CommitList extends React.Component<
+     return commits
+   }
+ 
++  private getCommitGraph = () =>
++    this.props.showCommitGraph === true
++      ? this.commitGraph(this.props.commitSHAs, this.props.commitLookup)
++      : null
++
+   private isLocalCommit = (sha: string) =>
+     this.props.localCommitSHAs.includes(sha)
+ 
+@@ -292,6 +307,9 @@ export class CommitList extends React.Component<
+       (isLocal || unpushedTags.length > 0) &&
+       this.props.isLocalRepository === false
+ 
++    const graph = this.getCommitGraph()
++    const graphRow = graph?.rows.get(commit.sha)
++
+     return (
+       <CommitListItem
+         key={commit.sha}
+@@ -315,6 +333,16 @@ export class CommitList extends React.Component<
+         disableSquashing={this.props.disableSquashing}
+         accounts={this.props.accounts}
+         preferAbsoluteDates={this.props.preferAbsoluteDates}
++        graph={
++          graph && graphRow ? (
++            <CommitGraphRow
++              row={graphRow}
++              laneCount={graph.laneCount}
++              height={RowHeight}
++            />
++          ) : undefined
++        }
++        graphWidth={graph ? commitGraphWidth(graph.laneCount) : undefined}
+       />
+     )
+   }
+@@ -622,6 +650,7 @@ export class CommitList extends React.Component<
+             shasToHighlight: this.props.shasToHighlight,
+             preferAbsoluteDates: this.props.preferAbsoluteDates,
+             isAssistedCommitRepositoryLocked,
++            commitGraph: this.getCommitGraph(),
+           }}
+           setScrollTop={this.props.compareListScrollTop}
+           rowCustomClassNameMap={this.getRowCustomClassMap()}
+diff --git a/app/src/ui/history/compare.tsx b/app/src/ui/history/compare.tsx
+index 5d9de931469159ceea390efb5b1f50d5ab3a76b1..1eee134118a9e2fc531977c7dd914fe81abc5917 100644
+--- a/app/src/ui/history/compare.tsx
++++ b/app/src/ui/history/compare.tsx
+@@ -64,6 +64,8 @@ interface ICompareSidebarProps {
+   readonly shasToHighlight: ReadonlyArray<string>
+   readonly accounts: ReadonlyArray<Account>
+   readonly preferAbsoluteDates: boolean
++  /** Whether History draws the commit graph beside the commits. */
++  readonly showCommitGraph: boolean
+ }
+ interface ICompareSidebarState {
+   /**
+@@ -292,6 +294,10 @@ export class CompareSidebar extends React.Component<
+         keyboardReorderData={this.state.keyboardReorderData}
+         accounts={this.props.accounts}
+         preferAbsoluteDates={this.props.preferAbsoluteDates}
++        showCommitGraph={
++          this.props.showCommitGraph &&
++          formState.kind === HistoryTabMode.History
++        }
+       />
+     )
+   }
+diff --git a/app/src/ui/preferences/appearance.tsx b/app/src/ui/preferences/appearance.tsx
+index dccd1eeca053b8d8dd4a2ed9e5b5e6abdde338c6..a75c3bc04959072fd21c8979acc294f25c7f025b 100644
+--- a/app/src/ui/preferences/appearance.tsx
++++ b/app/src/ui/preferences/appearance.tsx
+@@ -37,6 +37,8 @@ interface IAppearanceProps {
+   readonly onSelectedNumberFormatChanged: (format: INumberFormat) => void
+   readonly preferAbsoluteDates: boolean
+   readonly onPreferAbsoluteDatesChanged: (value: boolean) => void
++  readonly showCommitGraph: boolean
++  readonly onShowCommitGraphChanged: (value: boolean) => void
+ }
+ 
+ interface IAppearanceState {
+@@ -132,6 +134,12 @@ export class Appearance extends React.Component<
+     this.props.onPreferAbsoluteDatesChanged(event.currentTarget.checked)
+   }
+ 
++  private onShowCommitGraphChanged = (
++    event: React.FormEvent<HTMLInputElement>
++  ) => {
++    this.props.onShowCommitGraphChanged(event.currentTarget.checked)
++  }
++
+   private onAlwaysShowWorktreeListChanged = (
+     event: React.FormEvent<HTMLInputElement>
+   ) => {
+@@ -260,6 +268,15 @@ export class Appearance extends React.Component<
+           }
+           onChange={this.onPreferAbsoluteDatesChanged}
+         />
++
++        <Checkbox
++          className="show-commit-graph"
++          label="Show a commit graph in History"
++          value={
++            this.props.showCommitGraph ? CheckboxValue.On : CheckboxValue.Off
++          }
++          onChange={this.onShowCommitGraphChanged}
++        />
+       </div>
+     )
+   }
+diff --git a/app/src/ui/preferences/preferences.tsx b/app/src/ui/preferences/preferences.tsx
+index d3ac2200fa50d669a6c680a381b2a506f12e4a12..75d3bbcf16b127dbff2cb812d5365de0d445b886 100644
+--- a/app/src/ui/preferences/preferences.tsx
++++ b/app/src/ui/preferences/preferences.tsx
+@@ -67,6 +67,7 @@ import {
+   setGitHookEnvShell,
+   setHooksEnvEnabled,
+ } from '../../lib/hooks/config'
++import { getShowCommitGraph } from '../../lib/commit-graph'
+ import {
+   DateFormat,
+   TimeFormat,
+@@ -203,6 +204,7 @@ interface IPreferencesState {
+   readonly selectedTimeFormat?: TimeFormat
+   readonly selectedNumberFormat?: INumberFormat
+   readonly preferAbsoluteDates?: boolean
++  readonly showCommitGraph?: boolean
+ }
+ 
+ /**
+@@ -279,6 +281,7 @@ export class Preferences extends React.Component<
+       selectedTimeFormat: getTimeFormatPreference(),
+       selectedNumberFormat: getNumberFormatPreference(),
+       preferAbsoluteDates: getPreferAbsoluteDates(),
++      showCommitGraph: getShowCommitGraph(),
+     }
+   }
+ 
+@@ -693,6 +696,8 @@ export class Preferences extends React.Component<
+               this.state.preferAbsoluteDates ?? getPreferAbsoluteDates()
+             }
+             onPreferAbsoluteDatesChanged={this.onPreferAbsoluteDatesChanged}
++            showCommitGraph={this.state.showCommitGraph ?? getShowCommitGraph()}
++            onShowCommitGraphChanged={this.onShowCommitGraphChanged}
+           />
+         )
+         break
+@@ -924,6 +929,10 @@ export class Preferences extends React.Component<
+     this.setState({ preferAbsoluteDates })
+   }
+ 
++  private onShowCommitGraphChanged = (showCommitGraph: boolean) => {
++    this.setState({ showCommitGraph })
++  }
++
+   private onUseCustomEditorChanged = (useCustomEditor: boolean) => {
+     this.setState({ useCustomEditor })
+   }
+@@ -1283,6 +1292,10 @@ export class Preferences extends React.Component<
+       dispatcher.setPreferAbsoluteDates(this.state.preferAbsoluteDates)
+     }
+ 
++    if (this.state.showCommitGraph !== undefined) {
++      dispatcher.setShowCommitGraph(this.state.showCommitGraph)
++    }
++
+     this.props.onDismissed()
+   }
+ 
+diff --git a/app/src/ui/repository.tsx b/app/src/ui/repository.tsx
+index ad2e4d116b8c95f568fa68a2c784f7f0c297fd83..67bd1e0e842e90663e93a03f9a676949bf759613 100644
+--- a/app/src/ui/repository.tsx
++++ b/app/src/ui/repository.tsx
+@@ -57,6 +57,7 @@ interface IRepositoryViewProps {
+   readonly showSideBySideDiff: boolean
+   readonly showDiffCheckMarks: boolean
+   readonly preferAbsoluteDates: boolean
++  readonly showCommitGraph: boolean
+   readonly askForConfirmationOnDiscardChanges: boolean
+   readonly askForConfirmationOnCommitFilteredChanges: boolean
+   readonly askForConfirmationOnDiscardStash: boolean
+@@ -396,6 +397,7 @@ export class RepositoryView extends React.Component<
+         }
+         accounts={this.props.accounts}
+         preferAbsoluteDates={this.props.preferAbsoluteDates}
++        showCommitGraph={this.props.showCommitGraph}
+       />
+     )
+   }
+diff --git a/app/styles/ui/history/_commit-list.scss b/app/styles/ui/history/_commit-list.scss
+index fada8459a7be45131a637f8ea5a140da8db0716c..da4dc7366051ed90a067994f5090108a6d1a44a8 100644
+--- a/app/styles/ui/history/_commit-list.scss
++++ b/app/styles/ui/history/_commit-list.scss
+@@ -215,3 +215,48 @@
+     }
+   }
+ }
++
++// The commit graph beside the History list: drawn over the whole row, its own
++// height included, so the lines of one row meet those of the next.
++#commit-list .commit.with-graph {
++  position: relative;
++
++  .commit-graph {
++    position: absolute;
++    left: 0;
++    top: 0;
++    overflow: hidden;
++    pointer-events: none;
++  }
++
++  .commit-graph-line {
++    fill: none;
++    stroke-width: 2px;
++  }
++
++  .commit-graph-dot {
++    stroke: var(--background-color);
++    stroke-width: 1.5px;
++
++    &.merge {
++      stroke-width: 2.5px;
++    }
++  }
++
++  $lane-colors: #2f81f7, #a371f7, #2da44e, #e16f24, #db61a2, #1b9aaa, #d29922, #cf222e;
++
++  @for $i from 1 through length($lane-colors) {
++    .lane-color-#{$i - 1} {
++      stroke: nth($lane-colors, $i);
++
++      &.commit-graph-dot {
++        fill: nth($lane-colors, $i);
++        stroke: var(--background-color);
++      }
++    }
++  }
++}
++
++#commit-list .list-item.selected .commit.with-graph .commit-graph-dot {
++  stroke: var(--box-selected-background-color);
++}
+diff --git a/app/test/unit/ui/appearance-test.tsx b/app/test/unit/ui/appearance-test.tsx
+index 7494462348685bdda7e937a84f7def7cf6c0e343..5256bbf5758242101add4aeff70f0491d8dece4f 100644
+--- a/app/test/unit/ui/appearance-test.tsx
++++ b/app/test/unit/ui/appearance-test.tsx
+@@ -24,6 +24,8 @@ function renderAppearance(alwaysShowWorktreeList = false) {
+     selectedNumberFormat: getNumberFormatPreference(),
+     onSelectedNumberFormatChanged: () => {},
+     preferAbsoluteDates: false,
++    showCommitGraph: true,
++    onShowCommitGraphChanged: () => {},
+     onPreferAbsoluteDatesChanged: () => {},
+     alwaysShowWorktreeList,
+     onAlwaysShowWorktreeListChanged: (value: boolean) => changes.push(value),
+diff --git a/app/test/unit/ui/assisted-commit-details-test.tsx b/app/test/unit/ui/assisted-commit-details-test.tsx
+index 19ab92967e9aa3e137ee3b7c6dc67907cf9c9706..21d00c29747967b1dfc315c7c2e2f79efe60bcf8 100644
+--- a/app/test/unit/ui/assisted-commit-details-test.tsx
++++ b/app/test/unit/ui/assisted-commit-details-test.tsx
+@@ -74,6 +74,7 @@ describe('assisted commit error details', () => {
+           showSideBySideDiff={false}
+           showDiffCheckMarks={false}
+           preferAbsoluteDates={true}
++          showCommitGraph={false}
+           askForConfirmationOnDiscardChanges={false}
+           askForConfirmationOnCommitFilteredChanges={false}
+           askForConfirmationOnDiscardStash={false}
+diff --git a/app/test/unit/ui/assisted-commit-history-test.tsx b/app/test/unit/ui/assisted-commit-history-test.tsx
+index fe08beae5f0446692619fa629e71018bf3e69662..6f059d054abab47826582773316833e59b157645 100644
+--- a/app/test/unit/ui/assisted-commit-history-test.tsx
++++ b/app/test/unit/ui/assisted-commit-history-test.tsx
+@@ -84,6 +84,7 @@ async function renderHistory(t: TestContext) {
+       showSideBySideDiff={false}
+       showDiffCheckMarks={false}
+       preferAbsoluteDates={true}
++      showCommitGraph={false}
+       askForConfirmationOnDiscardChanges={false}
+       askForConfirmationOnCommitFilteredChanges={false}
+       askForConfirmationOnDiscardStash={false}

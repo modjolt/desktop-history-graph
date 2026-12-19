@@ -1,0 +1,16 @@
+{
+  "note": "Selected by the author for this page. A selection is not an approval: publishing needs the person's own approval of the exact plan, in their own terminal.",
+  "approved": [
+    {
+      "file": "evidence/history-graph.png",
+      "alt": "GitHub Desktop's History tab on Bitcoin Core's repository, with a commit graph beside the commits: the main line in one lane at the left and each merged pull request's branch in a lane and colour of i",
+      "approved": true,
+      "size": 214723,
+      "sha256": "36410d9353e8acc6ceb9471c8b3dbece7af43dfc2c10c5ef67ff17d1ab47423b",
+      "record": {
+        "content": "a85c91a1b100663212707f6f4f4e175c4f0ac35feec1fc74b7e06a605f73d891",
+        "date": null
+      }
+    }
+  ]
+}
