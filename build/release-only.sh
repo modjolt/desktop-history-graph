@@ -12,8 +12,9 @@ p.productName = "Desktop History Graph"; p.bundleID = "io.github.modjolt.desktop
 fs.writeFileSync(f, JSON.stringify(p, null, 2) + "\n");'
 sed -i.bak "s/return 'GitHubDesktop'/return 'DesktopHistoryGraph'/" script/dist-info.ts
 grep -q "return 'DesktopHistoryGraph'" script/dist-info.ts
-sed -i.bak 's/if (__DEV__ || process.env.TEST_ENV) {/if (true) {/' app/src/lib/stats/stats-store.ts
-grep -q 'if (true) {' app/src/lib/stats/stats-store.ts
+# never from a "development"-channel build, which this one is
+sed -i.bak "s/if (__DEV__ || process.env.TEST_ENV) {/if (__DEV__ || process.env.TEST_ENV || __RELEASE_CHANNEL__ === 'development') {/" app/src/lib/stats/stats-store.ts
+grep -q "__RELEASE_CHANNEL__ === 'development') {" app/src/lib/stats/stats-store.ts
 rm -f script/dist-info.ts.bak app/src/lib/stats/stats-store.ts.bak
 for d in app/static/logos/dev app/static/logos/prod; do
   rm -rf "$d/icon-logo.icon"
