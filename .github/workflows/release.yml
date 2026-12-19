@@ -94,8 +94,10 @@ jobs:
             macOS) exe=$(find desktop/dist -path '*.app/Contents/MacOS/*' -type f | head -1) ;;
             Windows) exe=$(find desktop/dist -name 'DesktopHistoryGraph.exe' -type f | head -1) ;;
           esac
+          exe="$PWD/$exe" dir="$PWD/desktop"
+          if [ "${{ runner.os }}" = Windows ]; then exe=$(cygpath -m "$exe") dir=$(cygpath -m "$dir"); fi  # paths Node reads
           for mode in graph setting stock; do
-            DESKTOP_APP_EXE="$PWD/$exe" MODJOLT_APP_DIR="$PWD/desktop" node mod/history-graph/checks/history-graph.mjs $mode
+            DESKTOP_APP_EXE="$exe" MODJOLT_APP_DIR="$dir" node mod/history-graph/checks/history-graph.mjs $mode
           done
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: github.ref_type == 'tag'
