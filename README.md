@@ -11,6 +11,8 @@ Adds a commit graph to History in [GitHub Desktop](https://github.com/desktop/de
 
 [207 people asked for this](https://github.com/desktop/desktop/issues/9452), and the request has been open since April 2020 (counted on 2026-12-19).
 
+**Get it.** GitHub Desktop 4.0.1 with this mod, for macOS (Apple silicon or Intel) and Windows x64: [download](https://github.com/modjolt/desktop-history-graph/releases/latest). It installs next to your GitHub Desktop as Desktop History Graph, so your GitHub Desktop and its settings are not touched; you sign in to it on its own. It has its own icon instead of GitHub's logos, never updates itself and never sends usage stats. On macOS, after unzipping, run `xattr -dr com.apple.quarantine "Desktop History Graph.app"` once (the app is not signed by a developer).
+
 **Asked for in** [desktop #9452](https://github.com/desktop/desktop/issues/9452).
 
 ## Install
