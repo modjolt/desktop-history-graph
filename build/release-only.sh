@@ -21,7 +21,8 @@ for d in app/static/logos/dev app/static/logos/prod; do
   if [ "$(uname -s)" = Darwin ]; then
     t=$(mktemp -d)
     xcrun actool "$icons/Icons.xcassets" --compile "$t" --platform macosx --minimum-deployment-target 12.0 \
-      --app-icon icon-logo --output-partial-info-plist "$t/partial.plist" > /dev/null
+      --app-icon icon-logo --output-partial-info-plist "$t/partial.plist" --output-format human-readable-text
+    test -s "$t/Assets.car" || { echo "actool made no Assets.car"; ls -la "$t"; exit 1; }
     cp "$t/Assets.car" "$d/Assets.car"
   else
     : > "$d/Assets.car"  # only macOS reads it; the build wants the file to exist

@@ -53,7 +53,10 @@ jobs:
       - name: Install, as GitHub Desktop's own CI does
         working-directory: desktop
         run: for i in 1 2 3; do npm ci --no-audit --no-fund && break; [ $i = 3 ] && exit 1; sleep 30; done
+      # On macOS the mod's checks run first, against the same source, as ModJolt runs them. On Windows the
+      # whole-app check below covers the build: GitHub Desktop's test runner there is not what these checks were written for.
       - name: The mod's checks, and GitHub Desktop's own tests for the same screens
+        if: runner.os == 'macOS'
         working-directory: desktop
         run: |
           mkdir -p .modjolt && cp -R ../mod/history-graph/checks .modjolt/checks
@@ -85,6 +88,15 @@ jobs:
               (cd "$(dirname "$dir")" && 7z a -tzip -bd "$GITHUB_WORKSPACE/dist/desktop-history-graph-${{ matrix.name }}.zip" "./$(basename "$dir")" > /dev/null) ;;
           esac
           ls -l dist
+      - name: The built app, started on a repository with three merged branches
+        run: |
+          case "${{ runner.os }}" in
+            macOS) exe=$(find desktop/dist -path '*.app/Contents/MacOS/*' -type f | head -1) ;;
+            Windows) exe=$(find desktop/dist -name 'DesktopHistoryGraph.exe' -type f | head -1) ;;
+          esac
+          for mode in graph setting stock; do
+            DESKTOP_APP_EXE="$PWD/$exe" MODJOLT_APP_DIR="$PWD/desktop" node mod/history-graph/checks/history-graph.mjs $mode
+          done
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: github.ref_type == 'tag'
         with: { subject-path: 'dist/*' }
